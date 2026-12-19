@@ -59,7 +59,8 @@ CSV 文件本身一个字节都没动（中文那份留着 CRLF，Excel 打开�
 
 - `pytest`：**42 passed / 1 skipped**（新增 3 条）；
 - 交付门禁 `check-ps1.py`：6 个文件全过；
-- CI 本地复现（`verify/ci_local.py`）：**15/15 步通过**；
+- CI 本地复现（`verify/ci_local.py`）：**17/17 步通过**（比 0.3.12 多两步：
+  把输出流压成 cp1252，把 Windows 上那个失败现场在本地原样复现一遍）；
 - 独立验证器（`verify/verify_square.py`）：**2718 个校验点，0 失败**；
 - 新增 `tests/test_tool_stdio.py`：用 `PYTHONIOENCODING=cp1252` 起子进程，
   把 CI 那个失败现场原样复现出来，钉住「工具脚本不许死在 UnicodeEncodeError 上」。
