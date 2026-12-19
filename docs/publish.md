@@ -47,7 +47,7 @@ token 用交互式方式读取，不回显、不写进任何文件、不进 Powe
 只在这一次上传的环境里存在，脚本结束就消失：
 
 ~~~powershell
-powershell -ExecutionPolicy Bypass -File scripts\tools\upload-to-github.ps1 -Public -Protect -Tag v0.3.12 -Release
+powershell -ExecutionPolicy Bypass -File scripts\tools\upload-to-github.ps1 -Public -Protect -Tag v0.3.13 -Release
 ~~~
 
 | 参数 | 作用 |
@@ -55,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File scripts\tools\upload-to-github.ps1 -Pub
 | -Repo <名> | 仓库名（默认 square-formation） |
 | -Public | 建公开库 |
 | -Protect | 给 main 分支上保护 |
-| -Tag v0.3.12 | 建一个附注标签 |
+| -Tag v0.3.13 | 建一个附注标签 |
 | -Release | 发一个 Release |
 | -Asset 路径 | Release 附件，可重复指定 |
 | -Root 路径 | 仓库根目录（默认自动找脚本上两级，找不到才退回 F:\square-formation） |
@@ -93,12 +93,12 @@ powershell -ExecutionPolicy Bypass -File scripts\tools\upload-to-github.ps1 -Pub
 
 ~~~powershell
 python scripts/tools/upload-to-github.py --repo square-formation --create-repo --public --verify `
-    --tag v0.3.12 --release --asset ..\square-formation.zip
+    --tag v0.3.13 --release --asset ..\square-formation.zip
 ~~~
 
 | 参数 | 作用 |
 |---|---|
-| --tag v0.3.12 | 建一个**附注标签**，指向这次推送的提交 |
+| --tag v0.3.13 | 建一个**附注标签**，指向这次推送的提交 |
 | --release | 给这个标签发一个 Release |
 | --release-name "..." | Release 标题（默认用标签名） |
 | --asset 路径 | 作为 Release 附件上传，可重复指定 |

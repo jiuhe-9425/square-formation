@@ -1,4 +1,4 @@
-"""生成发布用的 zip 包（正确处理中文文件名 + 尊重 .gitignore）。
+r"""生成发布用的 zip 包（正确处理中文文件名 + 尊重 .gitignore）。
 
 为什么不能直接用 zip 命令：
     Linux 上的 Info-ZIP 在非 UTF-8 locale 下不会给中文文件名置 UTF-8 标志位（bit 11），
@@ -29,6 +29,11 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(os.path.dirname(ROOT), "square-formation.zip")
+
+# 输出流口径跟命令行统一（Windows 上 stdout 被重定向到管道时不是 UTF-8，
+# 英文版是 cp1252，print 中文会抛 UnicodeEncodeError —— CI 直接挂）。
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from squareformation.stdio import configure_stdio  # noqa: E402
 
 # .gitignore 里没写的、但绝对不该进包的东西
 EXTRA_SKIP_DIRS = {".git", "node_modules"}
@@ -90,6 +95,7 @@ def iter_files():
 
 
 def build():
+    configure_stdio()
     files = list(iter_files())
     if os.path.exists(OUT):
         os.remove(OUT)
@@ -114,6 +120,7 @@ def build():
 
 
 def check():
+    configure_stdio()
     if not os.path.exists(OUT):
         print("包不存在:", OUT)
         return 1

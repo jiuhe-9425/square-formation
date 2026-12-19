@@ -1,5 +1,69 @@
 # 更新日志
 
+## 0.3.13（2026-12-19）
+
+0.3.12 传上 GitHub 之后，CI 第一次真的跑完：**11 个作业过了 10 个**，
+只剩 `Python 3.13 / windows-latest` 一个红着。
+
+那条红灯是 0.3.12 修的那个病的**漏网之鱼** —— 同一个病（输出流不是 UTF-8，
+print 中文就崩），但长在独立工具脚本上，命令行那次没覆盖到。
+
+### 名册同步检查挂在「打印那句中文」上
+
+`Demo roster is in sync` 这一步跑的是
+`python scripts/tools/gen-demo-roster.py --check`。它红在哪儿，看注解只有一行
+`Process completed with exit code 1.`，日志要登录才看得到。
+
+实测（本地把 stdout 编码设成 cp1252，也就是 GitHub 英文版 Windows runner 的口径）：
+
+```
+File "scripts/tools/gen-demo-roster.py", line 49, in main
+    print("示例名册 CSV 与代码一致。")
+UnicodeEncodeError: 'charmap' codec can't encode characters in position 0-3
+exit=1
+```
+
+注意那行 print 是**校验通过之后**才执行的 —— 名册本身一直是同步的，
+CSV 一个字节都没漂。是「报告结果」这句话把进程打死了。
+
+Windows 上 stdout 被重定向到管道时，Python 用的不是 UTF-8，而是系统 ANSI 代码页：
+中文机器 cp936，**英文机器 cp1252**。GitHub 的 Windows runner 就是英文版。
+
+0.3.12 已经在 `squareformation.cli` 里定过规矩，这版把同一套规矩铺到
+`scripts/tools/` 下的独立脚本上：
+
+- 输出流的口径抽到 **`src/squareformation/stdio.py`**，命令行和工具脚本共用一份；
+- **终端**（isatty）：一个字都不动。Windows 控制台自己转码，改了反而显示成乱码；
+- **重定向出去**（管道、文件）：改成 UTF-8。跟本项目写 JSON / CSV 的口径一致；
+- 用户用 `PYTHONIOENCODING` 明确指定过编码：尊重它，但错误处理改成 `replace`，
+  免得又变成「一打印中文就崩」。
+
+**顺手把下一个雷也拆了**：CI 里那步 `Packaging self-check`（`make-zip.py`）
+在 Windows 上**从来没真跑过** —— 0.3.12 那次它被前一步的失败挡成了 skipped，
+而它同样 print 中文，再挂一次还是同一个错。现在一并修好了。
+
+### 顺带查清一件一直悬着的事：名册的行尾不是问题
+
+上一轮怀疑「CSV 在仓库里存的是 CRLF、`.gitattributes` 却规定 `eol=lf`，
+Windows 上检出后行尾被转掉，所以校验失败」——**这个判断是错的**。
+
+git 只在检出时做 **LF → CRLF**，**从来不做 CRLF → LF**（那个方向是在
+`git add` / commit 时做的）。所以仓库里存的是 CRLF，检出到任何平台都还是 CRLF，
+两边完全一致，行尾从来不是失败原因。
+
+不过校验脚本和测试还是改成了**只比内容、不比行尾**（`splitlines()`）：
+行尾是展现层的细节，不该让人误判成「代码和 CSV 漂移了」。
+CSV 文件本身一个字节都没动（中文那份留着 CRLF，Excel 打开最稳）。
+
+### 验证
+
+- `pytest`：**42 passed / 1 skipped**（新增 3 条）；
+- 交付门禁 `check-ps1.py`：6 个文件全过；
+- CI 本地复现（`verify/ci_local.py`）：**15/15 步通过**；
+- 独立验证器（`verify/verify_square.py`）：**2718 个校验点，0 失败**；
+- 新增 `tests/test_tool_stdio.py`：用 `PYTHONIOENCODING=cp1252` 起子进程，
+  把 CI 那个失败现场原样复现出来，钉住「工具脚本不许死在 UnicodeEncodeError 上」。
+
 ## 0.3.12（2026-12-19）
 
 这一版是**仓库公开之后的第一次收口**。0.3.11 上传到 GitHub 之后，CI 第一次真的跑了起来，

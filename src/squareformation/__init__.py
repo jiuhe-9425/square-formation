@@ -9,6 +9,6 @@
 from .models import (Cell, Formation, Layout, LogicalCell, Metrics, Segment,
                      Solution, Student)
 
-__version__ = "0.3.12"
+__version__ = "0.3.13"
 __all__ = ["Cell", "Formation", "Layout", "LogicalCell", "Metrics",
            "Segment", "Solution", "Student"]

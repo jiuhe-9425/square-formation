@@ -24,9 +24,10 @@ NAME_RE = re.compile(r"^学员\d{2}$")
 
 def test_csv_matches_source():
     """CSV 与事实源逐行一致。"""
-    with io.open(CSV_PATH, "r", encoding="utf-8-sig", newline="") as fh:
-        rows = fh.read().split("\r\n")
-    rows = [r for r in rows if r.strip()]
+    # 行尾无关：仓库里存的是 CRLF（Excel 打开最稳），git 检出时也可能按
+    # .gitattributes 转成 LF —— 两种都算一致，不能误判成「漂移了」。
+    with io.open(CSV_PATH, "r", encoding="utf-8-sig") as fh:
+        rows = [r for r in fh.read().splitlines() if r.strip()]
     assert rows[0] == "姓名,身高,性别"
     body = rows[1:]
     assert len(body) == len(DEMO_ROSTER)
