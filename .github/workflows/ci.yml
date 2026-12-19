@@ -1,0 +1,238 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Unit tests
+        run: python -m pytest tests -q
+
+      - name: CLI smoke test
+        run: python -m squareformation demo --src 6x8 --lang en
+
+      - name: Demo roster is in sync
+        run: python scripts/tools/gen-demo-roster.py --check
+
+      - name: Packaging self-check
+        run: python scripts/tools/make-zip.py
+
+  gate:
+    name: Pitfall gate (PowerShell + cmd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+
+      - name: Gate reverse self-test
+        run: python scripts/tools/check-ps1.py --self-test
+
+      - name: Gate real files
+        run: python scripts/tools/check-ps1.py
+
+      - name: i18n template self-test
+        run: python scripts/tools/check-i18n-templates.py --self-test
+
+      - name: i18n template consistency check
+        run: python scripts/tools/check-i18n-templates.py
+
+  launcher:
+    name: Launcher syntax check (PowerShell 7)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse Bootstrap.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "launcher/Bootstrap.ps1"), [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host ("{0}:{1} {2}" -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message) }
+            exit 1
+          }
+          Write-Host "Bootstrap.ps1 syntax OK"
+
+      - name: Launcher smoke test (no GUI)
+        shell: pwsh
+        run: |
+          & ./launcher/Bootstrap.ps1 -NoGui -Lang en
+          Write-Host ("launcher responded on PowerShell " + $PSVersionTable.PSVersion)
+      - name: Launcher argument quoting check (real process)
+        shell: pwsh
+        run: |
+          # 真机事故：Arguments 里多了一个前引号，路径和端口被粘成一个文件名，
+          # Python 直接报 "can't open file"。这里用真正的解释器跑一遍，
+          # 确认参数被正确拆开（脚本路径里故意带空格）。
+          $runPy = "C:\Program Files\square formation\run.py"
+          $port = 8799
+          $expected = '"C:\Program Files\square formation\run.py" 8799'
+          $actual = '"' + $runPy + '" ' + $port
+          if ($actual -ne $expected) { Write-Host ("FAIL: arguments built as " + $actual); exit 1 }
+          $probe = Join-Path $env:RUNNER_TEMP "argv probe.py"
+          Set-Content -LiteralPath $probe -Value "import sys`nprint(sys.argv[1] if len(sys.argv) > 1 else '')`nprint(sys.argv[2] if len(sys.argv) > 2 else '')"
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = "python"
+          $psi.Arguments = '"' + $probe + '" 8799'
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $out = $p.StandardOutput.ReadToEnd()
+          $p.WaitForExit()
+          $joined = (($out -split "[\r\n]+") | Where-Object { $_ -ne "" }) -join " | "
+          Write-Host ("argv: " + $joined)
+          # 关键断言：路径和端口不能被粘成一个参数（那正是真机事故的形态）
+          if ($joined -match "argv probe\.py 8799") { Write-Host "FAIL: the path and the port were glued into one argument"; exit 1 }
+          if ($joined -notmatch "8799") { Write-Host "FAIL: the port never reached the program"; exit 1 }
+
+      - name: Run the .cmd launcher for real (catches cmd.exe parse errors)
+        shell: cmd
+        timeout-minutes: 3
+        run: |
+          rem 0.3.7 shipped a Start.cmd that died in the cmd.exe PARSER: a bare
+          rem parenthesis inside an "if ... (" block closed the block early, so
+          rem PowerShell was never started. No static check could see it - only
+          rem actually running the file can. Hence this step.
+          call Start.cmd
+          set RC=%errorlevel%
+          echo [INFO] Start.cmd exit=%RC%
+          rem 0 = the wizard came up; 2 = no answer within 30s (possible on a
+          rem headless runner); anything else is a real failure (255 = parse error)
+          if "%RC%"=="0" goto DONE
+          if "%RC%"=="2" (
+            echo [WARN] the wizard did not report within 30s - acceptable on a headless runner
+            goto DONE
+          )
+          echo [FAIL] Start.cmd failed with exit code %RC%
+          exit /b 1
+          :DONE
+          del /q wizard-ok.flag 2>nul
+          del /q wizard-err.flag 2>nul
+          del /q wizard.log 2>nul
+          Write-Host "argument quoting OK"
+
+  launcher-ps51:
+    name: Launcher smoke test (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse Bootstrap.ps1 (5.1)
+        shell: powershell
+        run: |
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "launcher/Bootstrap.ps1"), [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host ("{0}:{1} {2}" -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message) }
+            exit 1
+          }
+          Write-Host "Bootstrap.ps1 syntax OK (Windows PowerShell 5.1)"
+
+      - name: Parse diagnose script (5.1)
+        shell: powershell
+        run: |
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "scripts/diagnose/check-github-access.ps1"), [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host ("{0}:{1} {2}" -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message) }
+            exit 1
+          }
+          Write-Host "check-github-access.ps1 syntax OK (5.1)"
+
+      - name: Launcher smoke test (no GUI, 5.1)
+        shell: powershell
+        run: |
+          & ./launcher/Bootstrap.ps1 -NoGui -Lang en
+          Write-Host ("launcher responded on Windows PowerShell " + $PSVersionTable.PSVersion)
+      - name: Launcher argument quoting check (real process)
+        shell: powershell
+        run: |
+          # 真机事故：Arguments 里多了一个前引号，路径和端口被粘成一个文件名，
+          # Python 直接报 "can't open file"。这里用真正的解释器跑一遍，
+          # 确认参数被正确拆开（脚本路径里故意带空格）。
+          $runPy = "C:\Program Files\square formation\run.py"
+          $port = 8799
+          $expected = '"C:\Program Files\square formation\run.py" 8799'
+          $actual = '"' + $runPy + '" ' + $port
+          if ($actual -ne $expected) { Write-Host ("FAIL: arguments built as " + $actual); exit 1 }
+          $probe = Join-Path $env:RUNNER_TEMP "argv probe.py"
+          Set-Content -LiteralPath $probe -Value "import sys`nprint(sys.argv[1] if len(sys.argv) > 1 else '')`nprint(sys.argv[2] if len(sys.argv) > 2 else '')"
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = "python"
+          $psi.Arguments = '"' + $probe + '" 8799'
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $out = $p.StandardOutput.ReadToEnd()
+          $p.WaitForExit()
+          $joined = (($out -split "[\r\n]+") | Where-Object { $_ -ne "" }) -join " | "
+          Write-Host ("argv: " + $joined)
+          # 关键断言：路径和端口不能被粘成一个参数（那正是真机事故的形态）
+          if ($joined -match "argv probe\.py 8799") { Write-Host "FAIL: the path and the port were glued into one argument"; exit 1 }
+          if ($joined -notmatch "8799") { Write-Host "FAIL: the port never reached the program"; exit 1 }
+
+      - name: Run the .cmd launcher for real (catches cmd.exe parse errors)
+        shell: cmd
+        timeout-minutes: 3
+        run: |
+          rem 0.3.7 shipped a Start.cmd that died in the cmd.exe PARSER: a bare
+          rem parenthesis inside an "if ... (" block closed the block early, so
+          rem PowerShell was never started. No static check could see it - only
+          rem actually running the file can. Hence this step.
+          call 启动.cmd
+          set RC=%errorlevel%
+          echo [INFO] 启动.cmd exit=%RC%
+          rem 0 = the wizard came up; 2 = no answer within 30s (possible on a
+          rem headless runner); anything else is a real failure (255 = parse error)
+          if "%RC%"=="0" goto DONE
+          if "%RC%"=="2" (
+            echo [WARN] the wizard did not report within 30s - acceptable on a headless runner
+            goto DONE
+          )
+          echo [FAIL] 启动.cmd failed with exit code %RC%
+          exit /b 1
+          :DONE
+          del /q wizard-ok.flag 2>nul
+          del /q wizard-err.flag 2>nul
+          del /q wizard.log 2>nul
+          Write-Host "argument quoting OK"

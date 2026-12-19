@@ -1,0 +1,6 @@
+# 核心库与网页应用只用标准库，无需安装任何东西。
+# 下面这些是可选功能需要的依赖：
+#
+#   pip install -r requirements.txt
+#
+# openpyxl  # 读取 .xlsx 名册（Excel 导出见 docs/algorithm.md）

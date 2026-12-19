@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方阵变阵工作台 · squareformation</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1 data-i18n="title">方阵变阵工作台</h1>
+    <p data-i18n="subtitle">男女分区 · 身高容差 · 最少移动 · 错峰出发</p>
+  </div>
+  <div class="topbar-actions">
+    <div class="lang-seg" id="langSeg">
+      <button class="lang-btn active" data-lang="zh">中文</button>
+      <button class="lang-btn" data-lang="en">EN</button>
+    </div>
+    <span id="status" class="status">就绪</span>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ── 左栏：输入 ───────────────────────────────────────────── -->
+  <section class="panel input-panel">
+    <h2 data-i18n="section_scenario">1 · 场景</h2>
+    <div class="seg" id="modeSeg">
+      <button class="seg-btn active" data-mode="two" data-i18n="mode_two">双队形互换</button>
+      <button class="seg-btn" data-mode="single" data-i18n="mode_single">单方阵</button>
+    </div>
+
+    <div id="twoFields" class="grid2">
+      <label><span data-i18n="src_dims">队形一 排 × 列</span><input type="number" id="srcRows" min="1" placeholder="排数"></label>
+      <label><span data-i18n="src_cols">队形一 列数</span><input type="number" id="srcCols" min="1" placeholder="列数"></label>
+      <label><span data-i18n="src_step_y">队形一 排间距</span><input type="number" id="srcStepY" value="2" min="1"></label>
+      <label><span data-i18n="src_step_x">队形一 列间距</span><input type="number" id="srcStepX" value="1" min="1"></label>
+      <label><span data-i18n="dst_dims">队形二 排 × 列</span><input type="number" id="dstRows" min="1" placeholder="排数"></label>
+      <label><span data-i18n="dst_cols">队形二 列数</span><input type="number" id="dstCols" min="1" placeholder="列数"></label>
+      <label><span data-i18n="dst_step_y">队形二 排间距</span><input type="number" id="dstStepY" value="1" min="1"></label>
+      <label><span data-i18n="dst_step_x">队形二 列间距</span><input type="number" id="dstStepX" value="2" min="1"></label>
+    </div>
+    <div id="singleFields" class="grid2 hidden">
+      <label><span data-i18n="single_rows">排数</span><input type="number" id="sRows" min="1" placeholder="排数"></label>
+      <label><span data-i18n="single_cols">列数</span><input type="number" id="sCols" min="1" placeholder="列数"></label>
+    </div>
+
+    <h2 data-i18n="section_rules">2 · 规则</h2>
+    <div class="grid2">
+      <label><span data-i18n="gender_split">男女分区</span>
+        <select id="genderSplit">
+          <option value="none" data-i18n="split_none">不分区</option>
+          <option value="row" data-i18n="split_row">前 / 后分区（男前女后）</option>
+          <option value="col" data-i18n="split_col">左 / 右分区（男左女右）</option>
+        </select>
+      </label>
+      <label><span data-i18n="tol">身高容差 (cm)</span><input type="number" id="tol" value="2" min="0" max="10"></label>
+      <label class="wide"><span data-i18n="objective">优化目标</span>
+        <select id="objective">
+          <option value="moves" data-i18n="obj_moves">先最少移动人数</option>
+          <option value="steps" data-i18n="obj_steps">先最少总步数</option>
+        </select>
+      </label>
+      <label><span data-i18n="seed">随机种子</span><input type="number" id="seed" value="0" min="0"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="girlsFirst" checked> <span data-i18n="girls_first">女生排在前面</span></label>
+    <label class="check"><input type="checkbox" id="optimizeSource" checked> <span data-i18n="optimize_source">队形一也一起优化（争取更多原地不动）</span></label>
+
+    <h2 data-i18n="section_roster">3 · 名册</h2>
+    <p class="hint" data-i18n="roster_hint">每行一条：姓名 身高 性别（性别可留空）。也可以直接上传 csv / txt / docx。</p>
+    <textarea id="roster" rows="10" spellcheck="false" placeholder="张三 172 男&#10;李四 165 女"></textarea>
+    <div class="row-actions">
+      <button class="btn ghost" id="loadExample" data-i18n="btn_example">载入示例名册</button>
+      <label class="btn ghost file"><span data-i18n="btn_upload">上传文件</span><input type="file" id="fileInput" accept=".csv,.txt,.docx,.xlsx" hidden></label>
+      <button class="btn primary" id="solveBtn" data-i18n="btn_solve">开始计算</button>
+    </div>
+  </section>
+
+  <!-- ── 右栏：结果 ───────────────────────────────────────────── -->
+  <section class="panel result-panel">
+    <div id="emptyHint" class="empty">
+      <div class="empty-icon">▦</div>
+      <p data-i18n="empty_title">填好名册后点「开始计算」</p>
+      <p class="sub" data-i18n="empty_sub">会给出站位表、移动路线与错峰出发时刻</p>
+    </div>
+    <div id="result" class="hidden">
+      <h2 data-i18n="result_metrics">关键指标</h2>
+      <div class="cards" id="cards"></div>
+
+      <h2 data-i18n="result_conditions">条件核验</h2>
+      <div class="conditions" id="conditions"></div>
+      <div id="notes" class="notes"></div>
+
+      <h2 data-i18n="result_standing">站位表</h2>
+      <div id="standings"></div>
+
+      <h2 data-i18n="result_moves">移动路线与出发时刻</h2>
+      <p class="hint" data-i18n="moves_hint">按出发时刻排序 —— 这就是现场同时开动的执行顺序。</p>
+      <div class="table-wrap"><table id="movesTable"></table></div>
+    </div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

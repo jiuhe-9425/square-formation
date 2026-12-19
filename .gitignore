@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 测试与工具缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 启动向导装的便携版 Python（几十 MB，不进仓库）
+runtime/
+
+# 本地临时产物
+*.log
+*.tmp
+out/
+.tmp/
+runtime/
+
+# 交付用的 zip 包（它装的就是仓库内容，别把自己传进仓库）
+*.zip
+
+# 启动向导运行时留下的标记文件（成功/失败各一个）
+wizard-ok.flag
+wizard-err.flag
