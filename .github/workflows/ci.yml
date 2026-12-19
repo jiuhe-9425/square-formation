@@ -17,17 +17,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
         include:
+          # 3.8 / 3.9 在 ubuntu-26.04（现在的 ubuntu-latest）上已经没有预编译包了，
+          # setup-python 会直接报「The version '3.8' was not found for Ubuntu 26.04」。
+          # 这两个老版本钉在 ubuntu-24.04 上跑：那里两个都还有。
+          - os: ubuntu-24.04
+            python-version: "3.8"
+          - os: ubuntu-24.04
+            python-version: "3.9"
           - os: windows-latest
             python-version: "3.13"
           - os: macos-latest
             python-version: "3.13"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -50,11 +57,13 @@ jobs:
 
   gate:
     name: Pitfall gate (PowerShell + cmd)
-    runs-on: ubuntu-latest
+    # 门禁脚本只依赖标准库，但它们得在**最低支持的 Python**（3.8）上也能跑。
+    # 3.8 只在 ubuntu-24.04 上还有，所以这个作业不跟 ubuntu-latest 走。
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.8"
 
@@ -74,7 +83,7 @@ jobs:
     name: Launcher syntax check (PowerShell 7)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Parse Bootstrap.ps1
         shell: pwsh
@@ -135,23 +144,40 @@ jobs:
           rem 0 = the wizard came up; 2 = no answer within 30s (possible on a
           rem headless runner); anything else is a real failure (255 = parse error)
           if "%RC%"=="0" goto DONE
-          if "%RC%"=="2" (
-            echo [WARN] the wizard did not report within 30s - acceptable on a headless runner
-            goto DONE
-          )
+          if "%RC%"=="2" goto DONE
           echo [FAIL] Start.cmd failed with exit code %RC%
+          rem 把向导自己写的诊断打出来：哪一行、什么错
+          if exist wizard-err.flag type wizard-err.flag
+          if exist startup.log type startup.log
           exit /b 1
           :DONE
           del /q wizard-ok.flag 2>nul
           del /q wizard-err.flag 2>nul
           del /q wizard.log 2>nul
-          Write-Host "argument quoting OK"
+          echo [OK] the launcher ran and the wizard reported back
+
+      - name: GUI fallback self-test (pwsh -> Windows PowerShell 5.1)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          # 图形界面这段只在 Windows PowerShell 5.1 上验过。在别的宿主上起不来时，
+          # 向导会自己换 5.1 再来一次，而不是「窗口一闪就没了」。
+          # 这里故意让它失败一次，验证这条回退链路真的通。
+          & ./launcher/Bootstrap.ps1 -Lang en -SelfTestGuiFail
+          Write-Host ("self-test exit=" + $LASTEXITCODE)
+          Start-Sleep -Seconds 10
+          if (-not (Test-Path wizard-ok.flag)) {
+            Write-Host "FAIL: the fallback host did not bring the wizard up"
+            if (Test-Path startup.log) { Get-Content startup.log }
+            exit 1
+          }
+          Write-Host "fallback OK: the wizard came up under Windows PowerShell 5.1"
 
   launcher-ps51:
     name: Launcher smoke test (Windows PowerShell 5.1)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Parse Bootstrap.ps1 (5.1)
         shell: powershell
@@ -225,14 +251,14 @@ jobs:
           rem 0 = the wizard came up; 2 = no answer within 30s (possible on a
           rem headless runner); anything else is a real failure (255 = parse error)
           if "%RC%"=="0" goto DONE
-          if "%RC%"=="2" (
-            echo [WARN] the wizard did not report within 30s - acceptable on a headless runner
-            goto DONE
-          )
+          if "%RC%"=="2" goto DONE
           echo [FAIL] 启动.cmd failed with exit code %RC%
+          rem 把向导自己写的诊断打出来：哪一行、什么错
+          if exist wizard-err.flag type wizard-err.flag
+          if exist startup.log type startup.log
           exit /b 1
           :DONE
           del /q wizard-ok.flag 2>nul
           del /q wizard-err.flag 2>nul
           del /q wizard.log 2>nul
-          Write-Host "argument quoting OK"
+          echo [OK] the launcher ran and the wizard reported back

@@ -23,6 +23,49 @@ from .scenarios import single_formation_scenario, two_formation_scenario
 from .web.server import serve
 
 
+def _force_utf8(stream) -> bool:
+    """把一个「重定向出去的」输出流改成 UTF-8。返回是否改成功。
+
+    Windows 上 stdout 被重定向到管道或文件时，Python 用的是系统 ANSI 代码页，
+    不是 UTF-8：中文机器是 cp936，**英文机器是 cp1252**。内置示例的姓名是中文，
+    直接 print 就会抛 UnicodeEncodeError —— 整条命令直接挂掉，退出码 1。
+
+    规矩就三条：
+      - 终端（isatty）：不动。Windows 控制台自己转码，改了反而会显示成乱码；
+      - 重定向出去：改成 UTF-8。跟本项目写 JSON / CSV 的口径一致（那边本来就显式
+        写了 encoding="utf-8"），下游读文件不用再猜编码；
+      - 用户用 PYTHONIOENCODING 明确指定过编码：尊重它，但把错误处理改成 replace，
+        免得又变成「一打印中文就崩」。
+    """
+    try:
+        if stream is None:
+            return False
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("-", "").replace("_", "")
+        if "utf" in enc:
+            return False
+        if os.environ.get("PYTHONIOENCODING"):
+            stream.reconfigure(errors="replace")
+        else:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        return True
+    except Exception:
+        # 换了环境（pytest 捕获流、已关闭的管道）就放弃，不影响主流程
+        return False
+
+
+def _configure_stdio() -> None:
+    """命令行启动时统一把输出流的口径定下来。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is None:
+                continue
+            if stream.isatty():
+                continue
+            _force_utf8(stream)
+        except Exception:
+            pass
+
+
 def _dims(text: str):
     """解析 "10x8" -> (10, 8)。"""
     t = text.lower().replace("×", "x").replace("*", "x").replace(",", "x")
@@ -181,6 +224,7 @@ def cmd_web(args) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _configure_stdio()
     ap = argparse.ArgumentParser(
         prog="squareformation",
         description="方阵变阵与错峰调度引擎")

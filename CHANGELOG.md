@@ -1,5 +1,85 @@
 # 更新日志
 
+## 0.3.12（2026-12-19）
+
+这一版是**仓库公开之后的第一次收口**。0.3.11 上传到 GitHub 之后，CI 第一次真的跑了起来，
+于是暴露了三个问题：一个真 bug（命令行在英文版 Windows 上会崩）、
+一个真 bug 的**宿主兼容漏洞**（向导的图形界面只在 5.1 上验过），
+外加 CI 自己的配置过期了。
+
+### 命令行在英文版 Windows 上会崩 —— 打印中文时 UnicodeEncodeError
+
+Windows 上 stdout 被重定向到管道或文件时，Python 用的**不是 UTF-8**，
+而是系统 ANSI 代码页：中文机器是 cp936，**英文机器是 cp1252**。
+内置示例的姓名是中文（`学员01` 这种），`print` 一下就抛
+`UnicodeEncodeError`，整条命令直接挂掉，退出码 1。
+
+这不是「在某个奇怪环境下才会遇到」：CI 的 `Python 3.13 / windows-latest`
+作业就是这么挂的，GitHub 的 Windows runner 就是英文版（cp1252）。
+
+实测（本地把 stdout 编码设成 cp1252 再跑）：
+
+```
+File "squareformation/cli.py", line 173, in cmd_demo
+    print("  " + " | ".join(x.ljust(8) for x in row))
+UnicodeEncodeError: 'charmap' codec can't encode character '\u5b66'
+exit=1
+```
+
+现在输出流的规矩定死了：
+
+- **终端**（isatty）：一个字都不动。Windows 控制台自己转码，改了反而显示成乱码；
+- **重定向出去**（管道、文件）：改成 UTF-8。跟本项目写 JSON / CSV 的口径一致
+  （那边本来就显式写了 `encoding="utf-8"`），下游读文件不用再猜编码；
+- 用户用 `PYTHONIOENCODING` 明确指定过编码：尊重它，但把错误处理改成 `replace`，
+  免得又变成「一打印中文就崩」。
+
+### 向导的图形界面从来没在 PowerShell 7 下验过 —— 现在起不来会自动换 5.1
+
+`Start.cmd` / `启动.cmd` 优先找 `pwsh.exe`（PowerShell 7），找不到才用系统自带的 5.1。
+**在装了 PowerShell 7 的机器上，向导的图形界面其实是跑在 7 上的**，
+而这一整段代码只在 5.1 上验证过（作者的机器上压根没装 pwsh）。
+
+CI 第一次在 PowerShell 7 上真跑 `.cmd` 入口，两个作业都在 7~8 秒里挂了，
+退出码 1 —— 向导进程起来之后**秒崩**，写了 `wizard-err.flag` 走的失败分支。
+（`-NoGui` 那几步是过的，所以问题只出在图形界面这一段。）
+
+现在图形界面这段起不来时，**向导会自己换用 Windows PowerShell 5.1 再来一次**：
+
+- 5.1 每台 Windows 都自带，WinForms 在 GAC 里，是验证过的那条路；
+- 回退发生在**写失败标记之前**，所以 5.1 那个子进程写出来的「成功」标记
+  不会被这里的「失败」标记抢跑 —— `Start.cmd` 读到哪一个不再看运气；
+- 子进程带 `SF_HOST_FALLBACK` 标记，不会无限套娃；
+- 5.1 也起不来，才轮到原来的逻辑：写 `wizard-err.flag` + 弹窗 + 退出码 1。
+
+实测（故意让图形界面这一段失败一次）：
+
+```
+startup.log:  第 1674 行: self-test: 模拟图形界面起不来
+wizard.log:   wizard start, lang=en, host=...\powershell.exe
+              form shown (the GUI is up)
+              detect done: VerOk=True Path=E:\Anaconda3\python.exe
+wizard-err.flag: 不存在
+```
+
+新增 `-SelfTestGuiFail` 开关专门用来跑这条回退链路，CI 里也加了一步盯着它。
+
+### CI 自己的配置过期了
+
+- **Python 3.8 / 3.9 作业**：`ubuntu-latest` 已经不是 22.04 了，现在是 **26.04**，
+  而 26.04 上没有 3.8 / 3.9 的预编译包，`setup-python` 直接报
+  `The version '3.8' with architecture 'x64' was not found for Ubuntu 26.04`。
+  这两个老版本现在钉在 `ubuntu-24.04` 上跑（那里两个都还有）。
+- **门禁作业**同样钉在 3.8，也一起挪到 `ubuntu-24.04`。
+- **`.cmd` 那一步自己有个 bug**：`shell: cmd` 里写了 `Write-Host` ——
+  那是 PowerShell 的命令，cmd 不认识，命令找不到时退出码是 9009，
+  步骤照样红。改成 `echo`；顺带把 `if "%RC%"=="2" ( ... )` 那个括号块
+  换成了 `goto DONE`（少一个 cmd 解析雷）。
+- **失败时把诊断打出来**：`.cmd` 步骤失败时会把 `wizard-err.flag` 和
+  `startup.log` 的内容打进日志，不用再猜。
+- `actions/checkout` 从 v4 升到 v7、`actions/setup-python` 从 v5 升到 v7 ——
+  v4/v5 还在 Node 20 上，GitHub 已经在往 Node 24 上强推了。
+
 ## 0.3.11（2026-12-19）
 
 这一版是复核本地 Agent 那轮修复之后的收口：四个真问题修掉，

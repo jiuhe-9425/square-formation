@@ -20,6 +20,11 @@
 - **优先找 pwsh 7，找不到才用 5.1**（`Resolve-PowerShellHost`）。
   桌面快捷方式、切换界面语言后重启自己，都走这一个函数；
   没有任何地方把 5.1 的路径写死 —— 将来系统里只剩 7 也不会起不来。
+- **图形界面这段起不来时，自动改用 5.1 再来一次**（0.3.12 加的）。
+  图形界面只在本机的 5.1 上验过；换个宿主（pwsh 7、或者被裁剪过的运行环境）
+  起不来的时候，现象是「双击后窗口一闪就没了」。现在失败的那一刻会自动用
+  系统自带的 5.1 重来一次（子进程带 `SF_HOST_FALLBACK` 标记，不会无限套娃）。
+  回退发生在写 `wizard-err.flag` **之前**，所以两个进程写的标记不会抢跑。
 - 入口脚本 `Start.cmd` / `启动.cmd` 同样是先找 `pwsh.exe`，再回退 `powershell.exe`。
 - 脚本里不写任何 5.1 以外才有的语法；交付门禁逐条检查（A8 那组规则）。
 - **GUI 程序集在脚本最开头就加载**（`Add-Type -AssemblyName System.Windows.Forms`
@@ -29,6 +34,26 @@
 - 门禁另外管住两条跟双版本相关的：
   - `powershell.exe` / `pwsh.exe` 只能出现在 `Resolve-PowerShellHost` 里（HOST-001）；
   - 括号里的换行必须把运算符留在上一行行尾（A14）。
+
+### 0.3.12 补的一条：图形界面的真机验收
+
+0.3.11 公开之后 CI 第一次真的跑起来了，才暴露出**图形界面从来没在 pwsh 7 上验过**
+这件事（本机没装 pwsh，所以作者这边一直走的是 5.1 那条路）。
+
+现在：
+
+- `-SelfTestGuiFail` 开关可以故意让图形界面失败一次，用来验证回退链路；
+- CI 的 `launcher` 作业里加了一步专门盯这条链路（pwsh 故意失败 → 必须由 5.1 把窗口拉起来）。
+
+本地也能自己验：
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\Bootstrap.ps1 -Lang en -SelfTestGuiFail
+~~~
+
+预期：`startup.log` 里出现「第 N 行: self-test: 模拟图形界面起不来」，
+`wizard.log` 里出现 `form shown (the GUI is up)`，而且**没有** `wizard-err.flag`。
+
 
 ## 二、怎么测（Windows）
 
@@ -154,7 +179,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\diagnose\check-loc
   GUI 程序集那段代码，但 GitHub 的 runner 上 `System.Drawing` 恰好能解析，所以一直是绿的；
   用户那台裸 5.1 却会当场崩。**「环境恰好不炸」的绿不能当证据** —— 现在门禁加了 `ASM`
   规则静态挡住这类问题，但 5.1 真机上的行为仍然值得人工确认一次。
+- 0.3.12 补上了一条：图形界面**从来没在 pwsh 7 上验过**（本机没装 pwsh），
+  CI 第一次真跑就暴露了。现在起不来会自动换 5.1，但**pwsh 7 下到底为什么起不来，
+  到现在也没定位到具体那一行** —— 只知道「一进图形界面那段就崩」。
+  换句话说：现在的做法是**兜底**，不是**根因修复**。
+  如果你在 pwsh 7 上双击 `启动.cmd` 还是起不来，看 `startup.log` 里的行号，
+  把那一行贴给作者，就能把兜底换成真修。
 - 图形界面（WinForms）在 Linux/macOS 上跑不了，只能在 Windows 上验。
+- CI 的 `ubuntu-latest` 已经变成 **26.04**，3.8 / 3.9 在它上面没有预编译包了，
+  所以这两个老版本和门禁作业都钉在 `ubuntu-24.04` 上。
+
 
 ## 六、被安全策略拦住时的分级处理
 

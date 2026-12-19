@@ -23,10 +23,17 @@ param(
     # 指定用哪个 python.exe（留空 = 自动挑；也可以用环境变量 SF_PYTHON）
     [string]$PythonExe = "",
     # 强制只用软件自己目录里的便携版，不碰系统里已有的 Python
-    [switch]$ForcePortable
+    [switch]$ForcePortable,
+    # 仅供自测：让图形界面这一段故意失败一次，用来验证「自动改用 5.1」的回退逻辑
+    [switch]$SelfTestGuiFail
 )
 
 $ErrorActionPreference = "Stop"
+
+# 图形界面这一段起不来时要改用 Windows PowerShell 5.1 重来一次。
+# 这两个变量由 trap 读取，所以必须在 trap 之前就存在。
+$script:GuiPhase = $false
+$script:LegacyHost = ""
 
 # --------------------------------------------------------------------- #
 # 预加载 GUI 程序集（必须排在 trap 之前）
@@ -57,6 +64,39 @@ function Write-Stage {
     } catch { }
 }
 
+# --------------------------------------------------------------------- #
+# 回退：图形界面在当前宿主上起不来时，改用 Windows PowerShell 5.1 再来一次
+# --------------------------------------------------------------------- #
+# 为什么要有这个：向导的图形界面这段代码只在 Windows PowerShell 5.1 上验过
+# （5.1 每台 Windows 都自带，WinForms 在 GAC 里，稳）。
+# 换一个宿主（PowerShell 7，或者被裁剪过的运行环境）就可能起不来，
+# 现象是「双击后窗口一闪就没了，用户屏幕上什么都不剩」。
+# 所以在失败的那一刻换 5.1 再来一次，而不是直接把错误甩给用户。
+function Invoke-LegacyHostRestart {
+    param([string]$ExePath, [string]$Lang)
+    if ([string]::IsNullOrWhiteSpace($ExePath)) { return $false }
+    # 子进程已经回退过一次，别再套娃
+    if ($env:SF_HOST_FALLBACK) { return $false }
+    try {
+        $self = Join-Path $PSScriptRoot "Bootstrap.ps1"
+        $env:SF_HOST_FALLBACK = "1"
+        $argLine = "-NoProfile -ExecutionPolicy Bypass -STA -File """ + $self + """"
+        if (-not [string]::IsNullOrWhiteSpace($Lang)) {
+            $argLine = $argLine + " -Lang " + $Lang
+        }
+        if ($script:ForcedPython) {
+            $argLine = $argLine + " -PythonExe """ + $script:ForcedPython + """"
+        }
+        if ($script:ForcePortable) {
+            $argLine = $argLine + " -ForcePortable"
+        }
+        Start-Process -FilePath $ExePath -ArgumentList $argLine -WindowStyle Hidden | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 # 每次启动重新写一份阶段日志（后面 trap 里的失败行也会追加进来）
 try { Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) "wizard.log") -Force -ErrorAction SilentlyContinue } catch { }
 
@@ -74,6 +114,15 @@ trap {
         $stamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         Add-Content -LiteralPath $logPath -Encoding UTF8 -Value ($stamp + "  第 " + $errLine + " 行: " + $errMsg)
     } catch { }
+    # 图形界面这一段起不来时，换用系统自带的 Windows PowerShell 5.1 再来一次。
+    # 必须排在写失败标记之前：不然 5.1 那个子进程写出来的「成功」标记
+    # 会跟这里的「失败」标记抢跑，Start.cmd 读到哪一个全看运气。
+    if ($script:GuiPhase -and $script:LegacyHost) {
+        Write-Stage ("GUI failed at line " + $errLine + ": " + $errMsg + " -- retry with Windows PowerShell 5.1")
+        if (Invoke-LegacyHostRestart -ExePath $script:LegacyHost -Lang $script:Lang) {
+            exit 0
+        }
+    }
     # 再写一个失败标记：Start.cmd 看到它才会把错误显示出来
     # （否则窗口一闪而过，用户屏幕上什么都不剩）
     try {
@@ -220,7 +269,7 @@ $script:Ui = @{
         pref_save_failed = "语言偏好没能保存（下次启动会回到系统语言）：{0}"
         launching   = "正在打开工作台…"
         launching_h = "浏览器会自动打开 http://127.0.0.1:{0}"
-        footer      = "方阵变阵工作台 v0.3.11 · 除安装 Python 外，全程不需要联网"
+        footer      = "方阵变阵工作台 v0.3.12 · 除安装 Python 外，全程不需要联网"
         log_title   = "详细过程"
         pick_manual = "自己装的话：到 https://www.python.org/downloads/ 下载 Windows 版本，"
         pick_manual2= "安装时记得勾上「Add Python to PATH」，装完回到这里点「再试一次」。"
@@ -279,7 +328,7 @@ $script:Ui = @{
         pref_save_failed = "Could not save the language preference (it will fall back to the system language next time): {0}"
         launching   = "Opening the planner..."
         launching_h = "Your browser will open http://127.0.0.1:{0}"
-        footer      = "Formation Planner v0.3.11 - no internet needed apart from installing Python"
+        footer      = "Formation Planner v0.3.12 - no internet needed apart from installing Python"
         log_title   = "Details"
         pick_manual = "To do it yourself: download the Windows version from https://www.python.org/downloads/,"
         pick_manual2= "tick ""Add Python to PATH"" during setup, then come back and press Try again."
@@ -1301,12 +1350,21 @@ function Show-Launching {
 # 桌面快捷方式
 # --------------------------------------------------------------------- #
 function Resolve-PowerShellHost {
+    param([switch]$PreferLegacy)
     # 找出"能重新拉起自己"的 PowerShell 宿主。
     #
     # 微软在逐步用 PowerShell 7 替换系统内置的 Windows PowerShell 5.1，
     # 所以这里优先找 pwsh 7，找不到才回落到 5.1。
     # 不能把 5.1 的路径写死在别处 —— 将来系统里只剩 7 的时候，
     # 写死的地方会直接起不来（快捷方式点不开、语言切换后闪退）。
+    # 只认系统自带的那一个（Windows PowerShell 5.1）：
+    # 图形界面在它上面是验过的，别的宿主起不来时用它兜底。
+    if ($PreferLegacy) {
+        $legacy = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe"
+        if (Test-Path -LiteralPath $legacy) { return $legacy }
+        return ""
+    }
+
     $paths = @()
 
     # 1) PATH 里的 pwsh（MSI 版和 Microsoft Store 版都在这里）
@@ -1606,6 +1664,14 @@ if ($NoGui) {
     foreach ($c in $res.Checked) { Write-Host ("  可用: " + $c) }
     foreach ($b in $res.Blocked) { Write-Host ("  不可用: " + $b) }
     exit ($(if ($res.VerOk) { 0 } else { 2 }))
+}
+
+# 图形界面这段只在 5.1 上验过。换个宿主起不来时，trap 会自动换回 5.1
+# 再来一次，所以先把「现在是不是图形界面阶段」和「5.1 在哪儿」记下来。
+$script:GuiPhase = $true
+$script:LegacyHost = Resolve-PowerShellHost -PreferLegacy
+if ($SelfTestGuiFail) {
+    throw "self-test: 模拟图形界面起不来"
 }
 
 $form = New-WizardForm -Lang $script:Lang

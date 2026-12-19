@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "squareformation"
-version = "0.3.11"
+version = "0.3.12"
 description = "方阵变阵求解与错峰出发调度引擎 / Square-formation solver with staggered-departure scheduling"
 keywords = ["formation", "scheduler", "choreography", "hungarian", "discrete-optimization", "i18n"]
 readme = "README.md"
